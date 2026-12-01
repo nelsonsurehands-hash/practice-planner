@@ -501,7 +501,7 @@ function guessNdCat(){
 $("#ndName").addEventListener("input",guessNdCat);
 $("#ndCats").addEventListener("change",()=>{ND_PICKED=true;});
 $("#ndNoteBtn").addEventListener("click",()=>{$("#ndNoteBtn").hidden=true;$("#ndNoteWrap").hidden=false;$("#ndNote").focus();});
-$("#planNew").addEventListener("click",openNewDrill);
+$("#planNew").addEventListener("click",()=>{if(PA_ON||$("#paSearch").value.trim())paNew();else openNewDrill();});
 $("#ndCancel").addEventListener("click",()=>$("#newDrillDlg").close());
 $("#ndForm").addEventListener("submit",async e=>{
   e.preventDefault();
@@ -570,32 +570,55 @@ function renderQuick(){
   $("#quickEdit").hidden=!PERM.team;
 }
 /* Sticky add bar on the plan: search the library, quick adds (water, running…), new drill, photo. */
-function paMatches(q){q=q.trim().toLowerCase();if(!q)return [];
+function paMatches(q,max){q=q.trim().toLowerCase();if(!q)return PA_ON?drills.slice().sort((a,b)=>a.name.localeCompare(b.name)).slice(0,80):[];
   const score=d=>{const n=d.name.toLowerCase();return n.startsWith(q)?0:n.split(/[\s-]+/).some(w=>w.startsWith(q))?1:n.includes(q)?2:catsOf(d).some(c=>c.toLowerCase().includes(q))?3:9;};
-  return drills.map(d=>[score(d),d]).filter(x=>x[0]<9).sort((a,b)=>a[0]-b[0]||a[1].name.localeCompare(b[1].name)).slice(0,7).map(x=>x[1]);}
+  return drills.map(d=>[score(d),d]).filter(x=>x[0]<9).sort((a,b)=>a[0]-b[0]||a[1].name.localeCompare(b[1].name)).slice(0,PA_ON?40:7).map(x=>x[1]);}
 let paSel=0;
 function renderPa(){
-  const q=$("#paSearch").value,box=$("#paResults");if(!q.trim()){box.hidden=true;box.innerHTML="";return;}
+  const q=$("#paSearch").value,box=$("#paResults");if(!q.trim()&&!PA_ON){box.hidden=true;box.innerHTML="";return;}
   const list=paMatches(q);paSel=Math.min(paSel,Math.max(0,list.length-1));
-  box.innerHTML=list.map((d,i)=>`<button type="button" role="option" class="pa-hit${i===paSel?" on":""}" data-pa="${esc(d.id)}" aria-selected="${i===paSel}"><b>${esc(d.name)}</b><small>${esc(catLabel(d))} · ${d.minutes||10} min</small></button>`).join("")+
-    `<button type="button" class="pa-hit pa-new" data-panew><b>+ New drill “${esc(q.trim())}”</b><small>Add it to practice and the drill library</small></button>`;
+  const inPlan=new Set(cur?cur.blocks.map(b=>b.drillId).filter(Boolean):[]);
+  box.innerHTML=(PA_ON&&!q.trim()&&list.length?`<p class="pa-h">Your drills</p>`:"")+
+    list.map((d,i)=>`<button type="button" role="option" class="pa-hit${i===paSel&&q.trim()?" on":""}" data-pa="${esc(d.id)}" aria-selected="${i===paSel}" style="--c:${catColor(catLabel(d))}"><b>${esc(d.name)}</b><small>${esc(catLabel(d))} · ${d.minutes||10} min${inPlan.has(d.id)?" · in this practice":""}</small><span class="pa-plus" aria-hidden="true">+</span></button>`).join("")+
+    (q.trim()?`<button type="button" class="pa-hit pa-new" data-panew><b>+ New drill “${esc(q.trim())}”</b><small>Add it to practice and the drill library</small></button>`:"")+
+    (PA_ON&&!q.trim()&&!list.length?`<p class="pa-h">No drills in your library yet. Type a name to make one.</p>`:"");
   box.hidden=false;
 }
+/* Phones: tapping the search opens a full-screen picker that sits above the keyboard. Results drop down
+   from the search box, the list fills the space down to the keyboard, and it stays open so you can add
+   several drills in a row. Done closes it. */
+let PA_ON=false,paVV=null;
+function paNote(name){if(!PA_ON)return;const n=cur.blocks.length,m=cur.blocks.reduce((a,b)=>a+b.minutes,0),a=$("#paAdded");
+  a.innerHTML=`<b>✓ ${esc(name)}</b> added · ${n} drill${n===1?"":"s"}, ${m} min`;a.hidden=false;
+  a.classList.remove("pop");void a.offsetWidth;a.classList.add("pop");$("#paResults").scrollTop=0;}
+const paPhone=()=>matchMedia("(max-width:720px)").matches;
+function paFit(){const el=$("#planAdd"),vv=window.visualViewport;if(!PA_ON||!el)return;
+  const h=vv?vv.height:innerHeight,top=vv?vv.offsetTop:0;el.style.setProperty("--pa-h",Math.round(h)+"px");el.style.setProperty("--pa-top",Math.round(top)+"px");}
+function paOpen(){if(PA_ON||!paPhone())return;PA_ON=true;document.body.classList.add("pa-on");$("#paAdded").hidden=true;paFit();
+  if(window.visualViewport&&!paVV){paVV=()=>paFit();visualViewport.addEventListener("resize",paVV);visualViewport.addEventListener("scroll",paVV);}
+  paSel=0;renderPa();$("#paResults").scrollTop=0;}
+function paClose(){if(!PA_ON)return;PA_ON=false;document.body.classList.remove("pa-on");
+  if(paVV&&window.visualViewport){visualViewport.removeEventListener("resize",paVV);visualViewport.removeEventListener("scroll",paVV);paVV=null;}
+  $("#paSearch").value="";$("#paSearch").blur();renderPa();$("#paAdded").hidden=true;
+  const last=$("#script").querySelectorAll(".block")[LAST_ADD];if(last)last.scrollIntoView({block:"center"});}
+$("#paSearch").addEventListener("focus",paOpen);
+$("#paDone").addEventListener("click",paClose);
 function paAdd(d){addBlock({drillId:d.id,name:d.name,category:catLabel(d),minutes:d.minutes||10});$("#paSearch").value="";renderPa();
+  paNote(d.name);
   const last=$("#script").querySelectorAll(".block")[LAST_ADD]||$("#script").querySelector(".block:last-child");if(last){last.classList.add("just-moved");setTimeout(()=>last.classList.remove("just-moved"),800);}}
 $("#paSearch").addEventListener("input",()=>{paSel=0;renderPa();});
 $("#paSearch").addEventListener("keydown",e=>{const list=paMatches($("#paSearch").value);
   if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();paSel=(paSel+(e.key==="ArrowDown"?1:-1)+list.length)%Math.max(1,list.length);renderPa();}
   if(e.key==="Enter"){e.preventDefault();if(list[paSel])paAdd(list[paSel]);else if($("#paSearch").value.trim())paNew();}
-  if(e.key==="Escape"){$("#paSearch").value="";renderPa();}});
-function paNew(){const v=$("#paSearch").value.trim();$("#paSearch").value="";renderPa();openNewDrill();if(v)$("#ndName").value=v;}
+  if(e.key==="Escape"){if(PA_ON&&!$("#paSearch").value){paClose();return;}$("#paSearch").value="";renderPa();}});
+function paNew(){const v=$("#paSearch").value.trim();paClose();$("#paSearch").value="";renderPa();openNewDrill();if(v)$("#ndName").value=v;}
 $("#planAdd").addEventListener("click",e=>{
   const h=e.target.closest("[data-pa]");if(h){const d=drills.find(x=>x.id===h.dataset.pa);if(d)paAdd(d);return;}
   if(e.target.closest("[data-panew]")){paNew();return;}
   const b=e.target.closest("[data-qi]");if(b){const q=quickAdds()[+b.dataset.qi];if(!q)return;const d=quickDrill(q);
-    addBlock(d?{drillId:d.id,name:d.name,category:catsOf(d)[0]||"",minutes:q.minutes||d.minutes||10}:{drillId:null,name:q.name,category:"",minutes:q.minutes||5});}
+    addBlock(d?{drillId:d.id,name:d.name,category:catsOf(d)[0]||"",minutes:q.minutes||d.minutes||10}:{drillId:null,name:q.name,category:"",minutes:q.minutes||5});paNote(d?d.name:q.name);if(PA_ON)renderPa();}
 });
-document.addEventListener("click",e=>{if(!e.target.closest("#planAdd")){const box=$("#paResults");if(box&&!box.hidden)box.hidden=true;}});
+document.addEventListener("click",e=>{if(!PA_ON&&!e.target.closest("#planAdd")){const box=$("#paResults");if(box&&!box.hidden)box.hidden=true;}});
 $("#paSearch").addEventListener("focus",()=>{if($("#paSearch").value.trim())renderPa();});
 $("#quickBar").addEventListener("click",e=>{
   const b=e.target.closest("[data-qi]");if(!b)return;const q=quickAdds()[+b.dataset.qi];if(!q)return;
